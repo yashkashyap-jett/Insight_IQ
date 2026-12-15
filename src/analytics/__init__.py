@@ -1,0 +1,2 @@
+"""InsightIQ Business Analytics Module."""
+

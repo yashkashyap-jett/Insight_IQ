@@ -1,0 +1,2 @@
+"""InsightIQ Configuration Package."""
+

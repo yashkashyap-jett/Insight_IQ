@@ -1,0 +1,2 @@
+"""InsightIQ SQLite Database Module."""
+

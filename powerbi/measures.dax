@@ -1,0 +1,290 @@
+/*
+=============================================================================
+INSIGHTIQ: PRODUCTION-GRADE POWER BI DAX MEASURE LIBRARY
+=============================================================================
+Architecture: Star Schema (Kimball Tabular Model)
+Target Engine: Microsoft Power BI Desktop / VertiPaq Analysis Services
+Formatting: Universal DAX with defensive DIVIDE, zero-division traps, and strict Time Intelligence
+=============================================================================
+*/
+
+// ==========================================================================
+// TABLE 1: _Measures - Financial & Transactional Core
+// ==========================================================================
+
+[Total Revenue] = 
+SUM(fact_sales[Sales])
+// Format: \$#,##0.00
+
+[Total Profit] = 
+SUM(fact_sales[Profit])
+// Format: \$#,##0.00
+
+[Total Cost] = 
+[Total Revenue] - [Total Profit]
+// Format: \$#,##0.00
+
+[Total Units Sold] = 
+SUM(fact_sales[Quantity])
+// Format: #,##0
+
+[Total Orders] = 
+DISTINCTCOUNT(fact_sales[OrderID])
+// Format: #,##0
+
+[Total Transactions] = 
+COUNTROWS(fact_sales)
+// Format: #,##0
+
+[Total Customers] = 
+DISTINCTCOUNT(fact_sales[CustomerID])
+// Format: #,##0
+
+[Average Order Value] = 
+DIVIDE([Total Revenue], [Total Orders], 0)
+// Format: \$#,##0.00
+
+[Profit Margin %] = 
+DIVIDE([Total Profit], [Total Revenue], 0)
+// Format: 0.0%
+
+[Average Discount %] = 
+AVERAGE(fact_sales[Discount])
+// Format: 0.0%
+
+[Average Units Per Order] = 
+DIVIDE([Total Units Sold], [Total Orders], 0)
+// Format: 0.0
+
+[Gross Revenue (Pre-Discount)] = 
+SUMX(
+    fact_sales,
+    DIVIDE(fact_sales[Sales], (1 - fact_sales[Discount]), fact_sales[Sales])
+)
+// Format: \$#,##0.00
+
+
+// ==========================================================================
+// TABLE 2: _Measures - Time Intelligence & Growth
+// ==========================================================================
+
+[Revenue Prior Month (PM)] = 
+CALCULATE(
+    [Total Revenue],
+    DATEADD(dim_date[Date], -1, MONTH)
+)
+// Format: \$#,##0.00
+
+[Revenue MoM Growth $] = 
+VAR PrevMonth = [Revenue Prior Month (PM)]
+RETURN
+IF(ISBLANK(PrevMonth), BLANK(), [Total Revenue] - PrevMonth)
+// Format: +\$#,##0.00;-\$#,##0.00;\$0.00
+
+[Revenue MoM Growth %] = 
+VAR PrevMonth = [Revenue Prior Month (PM)]
+RETURN
+IF(
+    ISBLANK(PrevMonth) || PrevMonth = 0,
+    BLANK(),
+    DIVIDE([Total Revenue] - PrevMonth, PrevMonth, 0)
+)
+// Format: +0.0%;-0.0%;0.0%
+
+[Profit Prior Month (PM)] = 
+CALCULATE(
+    [Total Profit],
+    DATEADD(dim_date[Date], -1, MONTH)
+)
+// Format: \$#,##0.00
+
+[Profit MoM Growth %] = 
+VAR PrevProfit = [Profit Prior Month (PM)]
+RETURN
+IF(
+    ISBLANK(PrevProfit) || PrevProfit = 0,
+    BLANK(),
+    DIVIDE([Total Profit] - PrevProfit, ABS(PrevProfit), 0)
+)
+// Format: +0.0%;-0.0%;0.0%
+
+[Revenue Prior Year (PY)] = 
+CALCULATE(
+    [Total Revenue],
+    SAMEPERIODLASTYEAR(dim_date[Date])
+)
+// Format: \$#,##0.00
+
+[Revenue YoY Growth $] = 
+VAR PrevYear = [Revenue Prior Year (PY)]
+RETURN
+IF(ISBLANK(PrevYear), BLANK(), [Total Revenue] - PrevYear)
+// Format: +\$#,##0.00;-\$#,##0.00;\$0.00
+
+[Revenue YoY Growth %] = 
+VAR PrevYear = [Revenue Prior Year (PY)]
+RETURN
+IF(
+    ISBLANK(PrevYear) || PrevYear = 0,
+    BLANK(),
+    DIVIDE([Total Revenue] - PrevYear, PrevYear, 0)
+)
+// Format: +0.0%;-0.0%;0.0%
+
+[Revenue YTD] = 
+TOTALYTD(
+    [Total Revenue],
+    dim_date[Date]
+)
+// Format: \$#,##0.00
+
+[Profit YTD] = 
+TOTALYTD(
+    [Total Profit],
+    dim_date[Date]
+)
+// Format: \$#,##0.00
+
+[Revenue QTD] = 
+TOTALQTD(
+    [Total Revenue],
+    dim_date[Date]
+)
+// Format: \$#,##0.00
+
+[Revenue 3-Month Rolling Average] = 
+VAR LastVisibleDate = MAX(dim_date[Date])
+VAR PeriodWindow = DATESINPERIOD(dim_date[Date], LastVisibleDate, -3, MONTH)
+VAR ActiveMonthCount = 
+    CALCULATE(
+        DISTINCTCOUNT(dim_date[Month]),
+        PeriodWindow,
+        fact_sales
+    )
+RETURN
+IF(
+    ActiveMonthCount = 0,
+    BLANK(),
+    CALCULATE(
+        DIVIDE([Total Revenue], ActiveMonthCount, 0),
+        PeriodWindow
+    )
+)
+// Format: \$#,##0.00
+
+
+// ==========================================================================
+// TABLE 3: _Measures - Customer Intelligence & RFM
+// ==========================================================================
+
+[Customer Lifetime Value (CLV)] = 
+DIVIDE([Total Revenue], [Total Customers], 0)
+// Format: \$#,##0.00
+
+[Repeat Customers Count] = 
+CALCULATE(
+    [Total Customers],
+    FILTER(
+        VALUES(dim_customer[CustomerID]),
+        CALCULATE(DISTINCTCOUNT(fact_sales[OrderID])) > 1
+    )
+)
+// Format: #,##0
+
+[Single-Order Customers Count] = 
+[Total Customers] - [Repeat Customers Count]
+// Format: #,##0
+
+[Repeat Customer Rate %] = 
+DIVIDE([Repeat Customers Count], [Total Customers], 0)
+// Format: 0.0%
+
+[Average Orders Per Customer] = 
+DIVIDE([Total Orders], [Total Customers], 0)
+// Format: 0.0
+
+[Customer Recency Days] = 
+VAR MaxDatasetDate = CALCULATE(MAX(dim_date[Date]), ALL(dim_date))
+VAR LastCustomerOrder = CALCULATE(MAX(fact_sales[OrderDate]))
+RETURN
+IF(
+    ISBLANK(LastCustomerOrder),
+    BLANK(),
+    DATEDIFF(LastCustomerOrder, MaxDatasetDate, DAY)
+)
+// Format: #,##0
+
+[Active Customers (Last 90 Days)] = 
+VAR MaxDate = CALCULATE(MAX(dim_date[Date]), ALL(dim_date))
+RETURN
+CALCULATE(
+    [Total Customers],
+    DATESBETWEEN(dim_date[Date], MaxDate - 90, MaxDate)
+)
+// Format: #,##0
+
+
+// ==========================================================================
+// TABLE 4: _Measures - Product Profitability & Pareto Analysis
+// ==========================================================================
+
+[Pareto Cumulative Revenue] = 
+VAR CurrentProductRevenue = [Total Revenue]
+VAR TotalCompanyRevenue = CALCULATE([Total Revenue], ALLSELECTED(dim_product))
+RETURN
+CALCULATE(
+    [Total Revenue],
+    FILTER(
+        ALLSELECTED(dim_product),
+        [Total Revenue] >= CurrentProductRevenue
+    )
+)
+// Format: \$#,##0.00
+
+[Pareto Cumulative %] = 
+VAR TotalCompanyRevenue = CALCULATE([Total Revenue], ALLSELECTED(dim_product))
+RETURN
+IF(
+    TotalCompanyRevenue <= 0,
+    0,
+    DIVIDE([Pareto Cumulative Revenue], TotalCompanyRevenue, 0)
+)
+// Format: 0.0%
+
+[Pareto 80% Flag] = 
+IF([Pareto Cumulative %] <= 0.80, "Top 80% Contributor", "Remaining 20%")
+// Text classification
+
+[Profit Erosion from Discounts] = 
+SUMX(
+    fact_sales,
+    VAR Gross = DIVIDE(fact_sales[Sales], (1 - fact_sales[Discount]), fact_sales[Sales])
+    RETURN
+    Gross * fact_sales[Discount]
+)
+// Format: \$#,##0.00
+
+[Discounted Orders Count] = 
+CALCULATE(
+    [Total Orders],
+    fact_sales[Discount] > 0
+)
+// Format: #,##0
+
+[Discount Penetration %] = 
+DIVIDE([Discounted Orders Count], [Total Orders], 0)
+// Format: 0.0%
+
+[Product Revenue Rank] = 
+IF(
+    ISINSCOPE(dim_product[ProductName]),
+    RANKX(
+        ALLSELECTED(dim_product[ProductName]),
+        [Total Revenue],
+        ,
+        DESC,
+        DENSE
+    ),
+    BLANK()
+)
+// Format: #,##0
